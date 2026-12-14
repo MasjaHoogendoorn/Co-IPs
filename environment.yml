@@ -15,6 +15,7 @@ dependencies:
   - numpy
   - matplotlib
   - openpyxl              # pandas Excel engine for the ProteoFlux workbooks
+  - ghostscript           # optional: compresses the EPS copy of each figure
   - jupyterlab
   - ipykernel
   - r-base                # FR002 only

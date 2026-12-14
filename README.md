@@ -79,4 +79,4 @@ environment.yml  Software dependencies
 figure_style.txt Figure conventions
 ```
 
-Each output directory contains figures (PDF, SVG and 400 dpi PNG), numerical result tables and an experiment-specific README. Re-running an analysis overwrites its generated outputs.
+Each output directory contains figures (PDF, SVG, EPS and 400 dpi PNG), numerical result tables and an experiment-specific README. Re-running an analysis overwrites its generated outputs.

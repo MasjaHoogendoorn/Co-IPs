@@ -46,7 +46,7 @@ very little replicate evidence in this dataset.
 
 ## Outputs
 
-`figures/` holds eleven figures as PDF, SVG and 400 dpi PNG:
+`figures/` holds eleven figures as PDF, SVG, EPS and 400 dpi PNG:
 
 ```
 01_measurement_depth      06_bait_recovery

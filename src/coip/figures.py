@@ -8,6 +8,8 @@ is passed in by the notebook, because that belongs to the experiment.
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import matplotlib
@@ -107,11 +109,23 @@ _BOXPLOT_LABELS = ("tick_labels"
                    else "labels")
 
 
+# EPS comes last on purpose: writing it nudges the layout of a figure whose
+# labels were placed against a measured text size, and anything saved after it
+# picks that up. Written last, the other three files are unaffected.
+FORMATS = ("pdf", "svg", "png", "eps")
+
+
 def save(fig, name, directory, panel_axes=None):
-    """Write the figure as PDF, SVG and 400 dpi PNG under `directory`.
+    """Write the figure as PDF, SVG, EPS and 400 dpi PNG under `directory`.
 
     Panel letters are added only when there is genuinely more than one panel,
     in bold just outside the top-left corner of each.
+
+    EPS is there for journals that ask for it. The PostScript backend has no
+    transparency, so a partly transparent artist is written opaque; the only
+    one in this project is the scatter in `replicate_difference`, where the
+    overlap between the three clouds is lost. PDF and SVG keep it, so one of
+    those is the better figure to work from.
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -119,9 +133,36 @@ def save(fig, name, directory, panel_axes=None):
         for letter, ax in zip("ABCDEFGH", np.ravel(panel_axes)):
             ax.text(-0.02, 1.04, letter, transform=ax.transAxes, fontsize=9,
                     fontweight="bold", va="bottom", ha="right")
-    for extension in ("pdf", "svg", "png"):
+    for extension in FORMATS:
         fig.savefig(directory / f"{name}.{extension}")
-    return {extension: f"{name}.{extension}" for extension in ("pdf", "svg", "png")}
+    _shrink_eps(directory / f"{name}.eps")
+    return {extension: f"{name}.{extension}" for extension in FORMATS}
+
+
+def _shrink_eps(path):
+    """Rewrite an EPS through ghostscript, which compresses its rasters.
+
+    PostScript stores a rasterised layer as uncompressed hex, so the EPS of a
+    heatmap or of a scatter drawn with `rasterized=True` runs to megabytes
+    where the PDF of the same figure is tens of kilobytes. Ghostscript writes
+    the same drawing, text still as text, at about a tenth of the size.
+
+    Without ghostscript on PATH the larger file is kept, so the figure is
+    always written; only its size depends on the machine.
+    """
+    ghostscript = shutil.which("gs")
+    if ghostscript is None:
+        return
+    smaller = path.with_name(path.name + ".tmp")
+    done = subprocess.run(
+        [ghostscript, "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dEPSCrop",
+         "-sDEVICE=eps2write", "-dLanguageLevel=3",
+         f"-sOutputFile={smaller}", str(path)],
+        capture_output=True, text=True)
+    if done.returncode == 0 and smaller.exists() and smaller.stat().st_size > 0:
+        smaller.replace(path)
+    elif smaller.exists():
+        smaller.unlink()
 
 
 # Where a protein name may go relative to its point, as (sideways, vertical)

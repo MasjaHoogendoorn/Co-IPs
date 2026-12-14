@@ -49,7 +49,7 @@ fourfold less per unit of bait under RAPA, AMA1 and RON3 about twofold.
 
 ## Outputs
 
-`figures/` holds nine figures as PDF, SVG and 400 dpi PNG:
+`figures/` holds nine figures as PDF, SVG, EPS and 400 dpi PNG:
 
 ```
 01_measurement_depth      05b_top10_recovery
