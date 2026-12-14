@@ -3,8 +3,8 @@ the workbook has the expected sheet,pass,"'Summary' not among ['README', 'Summar
 protein identifiers are present,pass,no UNIPROT_AC column
 intensity columns are present,pass,no column starts with 'Raw_Intensities'
 sample 001 maps to one column,pass,matched ['Raw_Intensities001_CK001_G26']
-sample 003 maps to one column,pass,matched ['Raw_Intensities003_CK001_G26']
 sample 002 maps to one column,pass,matched ['Raw_Intensities002_CK001_G26']
+sample 003 maps to one column,pass,matched ['Raw_Intensities003_CK001_G26']
 sample 004 maps to one column,pass,matched ['Raw_Intensities004_CK001_G26']
 sample 005 maps to one column,pass,matched ['Raw_Intensities005_CK001_G26']
 sample 006 maps to one column,pass,matched ['Raw_Intensities006_CK001_G26']
