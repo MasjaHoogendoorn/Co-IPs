@@ -115,8 +115,11 @@ _BOXPLOT_LABELS = ("tick_labels"
 FORMATS = ("pdf", "svg", "png", "eps")
 
 
-def save(fig, name, directory, panel_axes=None):
-    """Write the figure as PDF, SVG, EPS and 400 dpi PNG under `directory`.
+def save(fig, name, directory, panel_axes=None, png_dpi=None):
+    """Write the figure as PDF, SVG, EPS and PNG under `directory`.
+
+    The PNG is 400 dpi unless `png_dpi` asks for another resolution; the
+    vector formats do not depend on it.
 
     Panel letters are added only when there is genuinely more than one panel,
     in bold just outside the top-left corner of each.
@@ -134,7 +137,8 @@ def save(fig, name, directory, panel_axes=None):
             ax.text(-0.02, 1.04, letter, transform=ax.transAxes, fontsize=9,
                     fontweight="bold", va="bottom", ha="right")
     for extension in FORMATS:
-        fig.savefig(directory / f"{name}.{extension}")
+        extra = {"dpi": png_dpi} if extension == "png" and png_dpi else {}
+        fig.savefig(directory / f"{name}.{extension}", **extra)
     _shrink_eps(directory / f"{name}.eps")
     return {extension: f"{name}.{extension}" for extension in FORMATS}
 
@@ -404,80 +408,172 @@ def ma_plot(results, highlight_rows=(), bait_row=None, fold_change_line=1.0,
     return fig, ax
 
 
+SEPARATOR_GREY = "#E6E6E6"    # the rules between protein rows
+STEM_GREY = "#8C8C8C"         # lollipop stems
+DIVIDER_GREY = "#CFCFCF"      # the edge of the "not quantified" strip
+
+# One scale for the focus figure, so a size means the same thing in both
+# panels. Points at final size; the figure is written at its true width, so
+# these are the sizes a reader measures on the page.
+FOCUS_TYPE = {"letter": 9.0, "heading": 8.0, "label": 7.5, "axis": 7.5,
+              "tick": 7.0, "legend": 7.0}
+FOCUS_LINE = 0.6              # axes, ticks and connecting lines
+FOCUS_MARKER = 4.5            # marker diameter
+
+
+def _nice_step(span, target_ticks=6,
+               candidates=(0.05, 0.1, 0.2, 0.25, 0.5, 1.0, 2.0, 5.0)):
+    """The tick interval from `candidates` that comes closest to `target_ticks`.
+
+    The step is chosen from the span the data actually covers, so the axis
+    follows the numbers rather than a range written into the code.
+    """
+    if not np.isfinite(span) or span <= 0:
+        return candidates[0]
+    wanted = span / target_ticks
+    return min(candidates, key=lambda step: abs(np.log(step / wanted)))
+
+
+def _run_marker_style(sample, condition, colours, run_markers, filled):
+    """How one run is drawn: its shape, and a white face when it is open."""
+    return dict(marker=run_markers[sample], ms=FOCUS_MARKER, ls="none",
+                mfc=colours[condition] if filled[sample] else "white",
+                mec=colours[condition], mew=0.9)
+
+
 def protein_recovery(log2_intensity, rows, labels, condition_of, colours,
-                     conditions, bait_row=None, ax=None,
-                     condition_names=None):
+                     conditions, bait_row=None, ax=None, nq_ax=None,
+                     condition_names=None, run_markers=None, separators=False):
     """Every individual measurement for a short list of proteins.
 
-    One row per protein and one marker per sample, so a reader sees the spread
-    behind each mean rather than a summary of it. Samples sit in one lane per
-    condition, not scattered over the row: the vertical position then carries
-    no meaning of its own and the two conditions read as two groups.
+    One row per protein and one lane per condition, so the vertical position
+    carries no meaning of its own and the conditions read as groups. Within a
+    lane the two runs are drawn with different markers and joined by a thin
+    line in the condition's colour, so a reader can tell which run is which
+    and see how far apart the two measurements of one condition lie. The line
+    is drawn behind the markers and an open marker has a white face, so the
+    line does not show through it. Lines never cross between conditions,
+    because that distance is the comparison the next panel makes and not
+    something to read off here.
 
     A protein not quantified in a run is a missing measurement, not a low one,
-    so it cannot be placed on the intensity scale. It is drawn as an open ring
-    in a separate strip at the left, behind a rule, with the count of missing
-    runs. Nothing is imputed and nothing is silently dropped.
+    so it cannot be placed on the intensity scale. With `nq_ax` it is drawn in
+    a separate strip outside the quantitative axis; nothing is imputed and
+    nothing is silently dropped.
+
+    `run_markers` maps a sample to a matplotlib marker. By default the first
+    run of each condition is an open circle and the second a filled square.
     """
     samples = [s for condition in conditions for s in conditions[condition]]
     order = list(conditions)
     lane = {c: (i - (len(order) - 1) / 2) * 0.26 for i, c in enumerate(order)}
+    if run_markers is None:
+        run_markers = {s: ("o" if i == 0 else "s")
+                       for group in conditions.values()
+                       for i, s in enumerate(group)}
+    filled = {s: run_markers[s] != "o" for s in samples}
+
     fig = (ax.figure if ax is not None else
            plt.figure(figsize=(DOUBLE_COLUMN, 0.30 * len(rows) + 1.0)))
     ax = ax if ax is not None else fig.add_subplot()
 
-    values = log2_intensity.loc[list(rows), samples].to_numpy(dtype=float)
-    low, high = float(np.nanmin(values)), float(np.nanmax(values))
-    span = high - low
-    strip = low - 0.14 * span          # where the unquantified markers sit
-    edge = low - 0.07 * span           # the rule between strip and data
-
     for y, row in enumerate(rows):
-        if y:
-            ax.axhline(y - 0.5, color="#EEEEEE", lw=0.6, zorder=0)
+        if separators and y:
+            # One rule per gap, across the whole row: never a segment that
+            # stops at the strip and starts again at the axis.
+            ax.axhline(y - 0.5, color=SEPARATOR_GREY, lw=0.4, zorder=0)
         for condition in order:
-            missing = 0
-            for sample in conditions[condition]:
-                value = log2_intensity.at[row, sample]
-                if pd.isna(value):
-                    missing += 1
-                    continue
-                ax.plot(value, y + lane[condition], "o", ms=4.0,
-                        mfc=colours[condition], mec="white", mew=0.4, zorder=3)
-            if missing:
-                ax.plot(strip, y + lane[condition], "o", ms=3.4, mfc="none",
-                        mec=colours[condition], mew=0.9, zorder=3)
-                ax.annotate(f"{missing}", (strip, y + lane[condition]),
-                            textcoords="offset points", xytext=(6, 0),
-                            fontsize=5.5, va="center", ha="left",
-                            color=colours[condition])
+            group = conditions[condition]
+            seen = [(s, float(log2_intensity.at[row, s])) for s in group
+                    if not pd.isna(log2_intensity.at[row, s])]
+            if len(seen) == len(group) > 1:
+                # Join the runs of one condition, never runs of different ones.
+                ax.plot([v for _, v in seen], [y + lane[condition]] * len(seen),
+                        "-", color=colours[condition], lw=FOCUS_LINE, zorder=2,
+                        solid_capstyle="round")
+            for sample, value in seen:
+                ax.plot(value, y + lane[condition], zorder=3, clip_on=False,
+                        **_run_marker_style(sample, condition, colours,
+                                            run_markers, filled))
+            for sample in group:
+                if pd.isna(log2_intensity.at[row, sample]) and nq_ax is not None:
+                    nq_ax.plot(0.0, y + lane[condition], zorder=3,
+                               clip_on=False,
+                               **_run_marker_style(sample, condition, colours,
+                                                   run_markers, filled))
 
-    ax.axvline(edge, color=ZERO_LINE_GREY, lw=0.6, zorder=1)
     ax.set_yticks(range(len(rows)))
-    ax.set_yticklabels([f"{l} (bait)" if r == bait_row else l
-                        for r, l in zip(rows, labels)])
-    for tick, row in zip(ax.get_yticklabels(), rows):
-        if row == bait_row:
-            tick.set_fontweight("bold")
-    ax.set_ylim(len(rows) - 0.5, -0.5)
+    ax.set_yticklabels([])
     ax.tick_params(axis="y", length=0)
+    ax.tick_params(axis="x", labelsize=FOCUS_TYPE["tick"], width=FOCUS_LINE)
+    ax.set_ylim(len(rows) - 0.5, -0.5)
     ax.spines["left"].set_visible(False)
-    ax.set_xlabel("log$_2$ intensity")
-    ax.set_xlim(strip - 0.04 * span, high + 0.09 * span)
-    ticks = [v for v in ax.get_xticks() if low - 0.02 * span <= v <= high]
-    ax.set_xticks([strip] + ticks)
-    ax.set_xticklabels(["not\nquantified"] + [f"{v:g}" for v in ticks])
-    for tick in ax.get_xticklabels()[:1]:
-        tick.set_fontsize(6)
-        tick.set_color(ZERO_LINE_GREY)
+    ax.spines["bottom"].set_linewidth(FOCUS_LINE)
+    ax.set_xlabel("Raw log₂ intensity", fontsize=FOCUS_TYPE["axis"])
+
+    if nq_ax is not None:
+        nq_ax.set_xlim(-1, 1)
+        nq_ax.set_ylim(len(rows) - 0.5, -0.5)
+        nq_ax.set_yticks(range(len(rows)))
+        nq_ax.set_yticklabels([f"{l} (bait)" if r == bait_row else l
+                               for r, l in zip(rows, labels)],
+                              fontsize=FOCUS_TYPE["label"])
+        for tick, row in zip(nq_ax.get_yticklabels(), rows):
+            if row == bait_row:
+                tick.set_fontweight("bold")
+        nq_ax.tick_params(axis="y", length=0)
+        # "n.q." is set as this strip's own tick label, which puts it on the
+        # same line as the numbers on the intensity axis beside it.
+        nq_ax.set_xticks([0.0])
+        nq_ax.set_xticklabels(["n.q."])
+        nq_ax.tick_params(axis="x", length=0, labelsize=FOCUS_TYPE["tick"])
+        for side in ("left", "top", "bottom"):
+            nq_ax.spines[side].set_visible(False)
+        # The one spine kept is the divide between "not quantified" and the
+        # intensity scale, so the strip cannot be read as part of the axis.
+        nq_ax.spines["right"].set_visible(True)
+        nq_ax.spines["right"].set_color(DIVIDER_GREY)
+        nq_ax.spines["right"].set_linewidth(0.4)
 
     names = condition_names or {}
-    handles = [plt.Line2D([], [], marker="o", ls="", ms=4.0, mfc=colours[c],
-                          mec="white", mew=0.4, label=names.get(c, c))
-               for c in conditions]
-    ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 1.0),
-              ncol=len(conditions), handletextpad=0.2, columnspacing=1.2)
-    return fig, ax
+    entries = [(names.get(c, c),
+                [(s, _run_marker_style(s, c, colours, run_markers, filled))
+                 for s in conditions[c]]) for c in order]
+    return fig, ax, entries
+
+
+def condition_legend(ax, entries, y_name=0.88, y_runs=0.34):
+    """Three condition groups spread evenly across the width of a panel.
+
+    Each condition names itself once, centred, with its runs on one line
+    beneath it. The text is black throughout and only the markers carry
+    colour, so the legend reads as a key to the shapes rather than as a
+    second set of coloured labels.
+    """
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_axis_off()
+    width_points = ax.get_position().width * ax.figure.get_figwidth() * 72
+    def at(offset):
+        """A position `offset` points from the middle of the axis."""
+        return offset / width_points
+    for index, (name, runs) in enumerate(entries):
+        centre = (index + 0.5) / len(entries)
+        ax.text(centre, y_name, name, ha="center", va="center",
+                fontsize=FOCUS_TYPE["legend"], color="#000000")
+        # Lay the runs out symmetrically about the group's centre: each is a
+        # marker, a small gap, then its identifier.
+        marker_to_text, entry_gap = 5.0, 16.0
+        label_width = 13.0
+        entry = marker_to_text + label_width
+        span = len(runs) * entry + (len(runs) - 1) * entry_gap
+        cursor = -span / 2
+        for sample, style in runs:
+            ax.plot(centre + at(cursor), y_runs, clip_on=False, **style)
+            ax.text(centre + at(cursor + marker_to_text), y_runs, sample,
+                    ha="left", va="center", fontsize=FOCUS_TYPE["legend"],
+                    color="#000000")
+            cursor += entry + entry_gap
 
 
 def bait_relative_order(results, rows, bait_row, column="log2FC"):
@@ -486,18 +582,18 @@ def bait_relative_order(results, rows, bait_row, column="log2FC"):
     return list(distance.sort_values(ascending=False).index)
 
 
-def bait_relative(results, rows, bait_row, highlight_rows=(), ax=None,
-                  sort=True, highlight_colour=None):
+def bait_relative(results, rows, bait_row, ax=None, sort=True,
+                  x_label="RON4-normalised log₂ fold change"):
     """Fold change of each protein beside the fold change of the bait itself.
 
     If the bait came down less efficiently in one condition, everything it
     carries moves with it. The distance from the bait's own line is what is
-    left after that shared component.
+    left after that shared component, so the bait sits at zero by
+    construction and is drawn open to say so.
 
     `sort` orders the rows by that distance. Pass False to keep the order
     given, which is what a neighbouring panel needs if the two are to be read
-    across. `highlight_colour` overrides the project highlight, for a notebook
-    whose palette differs.
+    across.
     """
     data = results.loc[list(rows)].copy()
     bait_fc = float(results.at[bait_row, "log2FC"])
@@ -508,22 +604,94 @@ def bait_relative(results, rows, bait_row, highlight_rows=(), ax=None,
     fig = (ax.figure if ax is not None else
            plt.figure(figsize=(SINGLE_COLUMN, 0.34 * len(data) + 1.1)))
     ax = ax if ax is not None else fig.add_subplot()
-    positions = np.arange(len(data))
-    for position, (row, record) in zip(positions, data.iterrows()):
-        colour = (BAIT_COLOUR if row == bait_row
-                  else (highlight_colour or HIGHLIGHT_COLOUR)
-                  if row in set(highlight_rows) else "#808080")
-        ax.hlines(position, 0, record["relative"], color=colour, lw=0.9)
-        ax.plot(record["relative"], position, "o", ms=4.0, mfc=colour,
-                mec="white", mew=0.4, zorder=3)
-    ax.axvline(0, color=OKABE_ITO["black"], lw=0.75)
-    ax.set_yticks(positions)
-    ax.set_yticklabels(data["label"])
+
+    ax.axvline(0, color=STEM_GREY, lw=0.5, ls=(0, (3, 2)), zorder=1)
+    for position, (row, record) in enumerate(data.iterrows()):
+        value = float(record["relative"])
+        if row != bait_row:
+            ax.hlines(position, 0, value, color=STEM_GREY, lw=0.65, zorder=2)
+        ax.plot(value, position, "o", ms=FOCUS_MARKER, zorder=3, clip_on=False,
+                mfc="white" if row == bait_row else BAIT_COLOUR,
+                mec=BAIT_COLOUR, mew=0.9)
+
+    values = data["relative"].to_numpy(dtype=float)
+    low, high = float(np.nanmin(values)), float(np.nanmax(values))
+    step = _nice_step(max(high - low, abs(low), abs(high)))
+    pad = 0.45 * step
+    ax.set_xlim(low - pad, high + pad)
+    ax.xaxis.set_major_locator(matplotlib.ticker.MultipleLocator(step))
+    ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(
+        lambda v, _: f"{0.0 if abs(v) < 1e-9 else v:g}"))
+    ax.set_yticks(range(len(data)))
+    ax.set_yticklabels([])
     ax.tick_params(axis="y", length=0)
+    ax.tick_params(axis="x", labelsize=FOCUS_TYPE["tick"], width=FOCUS_LINE)
+    ax.set_ylim(len(data) - 0.5, -0.5)
     ax.spines["left"].set_visible(False)
-    ax.set_ylim(len(data) - 0.4, -0.6)
-    ax.set_xlabel("log$_2$ fold change relative to the bait")
+    ax.spines["bottom"].set_linewidth(FOCUS_LINE)
+    ax.grid(False)
+    ax.set_xlabel(x_label, fontsize=FOCUS_TYPE["axis"])
     return fig, ax
+
+
+def focus_proteins_figure(log2_intensity, results, rows, labels, condition_of,
+                          colours, conditions, bait_row,
+                          headings=("Protein recovery", "RAPA versus DMSO"),
+                          condition_names=None, run_markers=None,
+                          separators=False):
+    """The two-panel figure for a short list of proteins.
+
+    Panel a is every individual measurement on the raw scale, with a strip
+    outside the axis for the runs that did not quantify a protein, and the key
+    to the markers directly under its heading. Panel b is the same proteins'
+    fold change between the conditions, each one measured from the bait's own.
+    Both panels keep the row order they are given and share their vertical
+    extent, so a row reads straight across; the names sit once, at the left of
+    panel a.
+
+    The geometry is set in inches rather than fractions, so the type sizes in
+    `FOCUS_TYPE` are the sizes on the printed page.
+    """
+    bottom_in, row_in = 0.50, 0.36
+    plot_in = row_in * len(rows)
+    legend_in, heading_in = 0.34, 0.44
+    fig_h = bottom_in + plot_in + legend_in + heading_in
+    fig = plt.figure(figsize=(DOUBLE_COLUMN, fig_h))
+    fig.set_layout_engine("none")
+
+    left, right = 0.105, 0.985
+    bottom, height = bottom_in / fig_h, plot_in / fig_h
+    strip, gap_a, gap_b = 0.026, 0.016, 0.055
+    width_a = (right - left - strip - gap_a - gap_b) * 0.62
+    width_b = (right - left - strip - gap_a - gap_b) - width_a
+    left_a = left + strip + gap_a
+    left_b = left_a + width_a + gap_b
+
+    nq_ax = fig.add_axes([left, bottom, strip, height])
+    ax_a = fig.add_axes([left_a, bottom, width_a, height])
+    ax_b = fig.add_axes([left_b, bottom, width_b, height])
+    legend_ax = fig.add_axes([left_a, bottom + height, width_a,
+                              legend_in / fig_h])
+
+    _, _, entries = protein_recovery(
+        log2_intensity, rows, labels, condition_of, colours, conditions,
+        bait_row=bait_row, ax=ax_a, nq_ax=nq_ax,
+        condition_names=condition_names, run_markers=run_markers,
+        separators=separators)
+    bait_relative(results, rows, bait_row, ax=ax_b, sort=False)
+    condition_legend(legend_ax, entries)
+
+    # Letters and headings share one baseline across the whole figure, and the
+    # gap between a letter and its heading is the same in both panels.
+    baseline = (bottom_in + plot_in + legend_in + 0.11) / fig_h
+    letter_gap = 0.030
+    for letter, heading, x in (("a", headings[0], left_a),
+                               ("b", headings[1], left_b)):
+        fig.text(x - letter_gap, baseline, letter, fontsize=FOCUS_TYPE["letter"],
+                 fontweight="bold", va="baseline", ha="left")
+        fig.text(x, baseline, heading, fontsize=FOCUS_TYPE["heading"],
+                 fontweight="bold", va="baseline", ha="left")
+    return fig, (nq_ax, ax_a, ax_b)
 
 
 # --- interaction confidence --------------------------------------------------

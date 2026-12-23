@@ -19,9 +19,11 @@ the three, so switching compares like with like.
 Output is one self-contained HTML file: plain SVG plus a little JavaScript, no
 server, no internet, no dependency beyond what the notebooks already use.
 
-    python notebooks/interactive_ma.py
+    python scripts/interactive_ma.py
 
-This is a stand-alone tool, not part of `src/coip`, and nothing imports it.
+It goes to output/CK001/interactive/ rather than to figures/, which holds the
+nine the notebook writes. This is a stand-alone tool, not part of `src/coip`;
+no notebook runs it and nothing imports it.
 """
 
 from __future__ import annotations
@@ -39,7 +41,7 @@ import pandas as pd
 from coip import data, figures, processing
 
 WORKBOOK = PROJECT / "input/CK001/list_of_identified_proteins.xlsx"
-OUT = PROJECT / "output/CK001/figures/07_differential_recovery.html"
+OUT = PROJECT / "output/CK001/interactive/07_differential_recovery.html"
 
 RUNS = ["001", "002", "003", "004", "005", "006"]
 TAGGED = ["001", "002", "003", "004"]
@@ -370,7 +372,7 @@ footer code {{ font-size: 11px; word-break: break-all; }}
   <footer>
     <span>{meta['n']:,} of {meta['total']:,} protein groups were quantified in all four tagged runs; only those receive a fold change, and the set is the same under every pairing. Runs 005 and 006 are the untagged NF54 control and are not in this plot.</span>
     <span>Fold changes use median-equalised intensities, normalised over the four tagged runs. The dashed guides are a magnitude, not a test: each condition is one preparation measured twice.</span>
-    <span>Interactive copy of <code>07_differential_recovery</code>, section 04.2 of <code>notebooks/CK001_RON4.ipynb</code>. Rebuild with <code>python notebooks/interactive_ma.py</code>. Workbook SHA-256 <code>{meta['sha256']}</code>.</span>
+    <span>Interactive copy of <code>07_differential_recovery</code>, section 04.2 of <code>notebooks/CK001_RON4.ipynb</code>. Rebuild with <code>python scripts/interactive_ma.py</code>. Workbook SHA-256 <code>{meta['sha256']}</code>.</span>
   </footer>
 
 </main>
@@ -539,6 +541,7 @@ place(0);
 def main():
     meta, summaries, points, xlim, ylim = build()
     html = render(meta, summaries, points, xlim, ylim)
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(html)
     print(f"wrote {OUT.relative_to(PROJECT)}  ({OUT.stat().st_size:,} bytes)")
     print(f"  {meta['n']:,} of {meta['total']:,} protein groups, "
